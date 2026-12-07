@@ -1,0 +1,40 @@
+namespace Osysharp.Memory;
+
+// What the app declares about its memory — `app.Memory = new MemoryConfig { … }`.
+
+/// What THIS app's identifiers look like, and who may manage its memory —
+/// `app.Memory = new MemoryConfig { Identifiers = [ @"ORD-\d{6}" ], Operator = IsOperator }`. Written by the compile from
+/// that declaration, one row, never by code.
+internal sealed entity MemoryConfig {
+  /// The patterns, as declared. One regex per line, in declaration order.
+  string Identifiers;
+
+  /// WHO MAY MANAGE THIS APP'S MEMORY — the name of the `policy` that gates `Memory.Statistics` and
+  /// `Memory.Prune`. Declared once: `app.Memory = new MemoryConfig { Operator = IsOperator }`.
+  string? Operator;
+
+  security {
+    // What the app declared is no secret from its own code: the kit reads the operator's policy name to ask it, and a
+    // search reads the identifier patterns. Nothing but the compile writes it.
+    allow read;
+  }
+
+  /// SECURITY-INVARIANT(memory-operator-gate): `Memory.Statistics` and `Memory.Prune` run only for a principal the app's
+  /// declared operator policy admits (`app.Memory = new MemoryConfig { Operator = IsOperator }`). No declaration means
+  /// NOBODY — a prune is destructive, so the failure direction is not a matter of taste — and the authority is asked
+  /// before the cutoff is even read, so a caller who may not prune cannot tell a valid cutoff from an invalid one by the
+  /// error. The store's own count and prune are private to this package (`VectorStore.*`), so this is the only door.
+  /// Guarded by tests/operator.test.osy.
+  internal static void RequireOperator(string verb) {
+    var config = MemoryConfig.FirstOrDefault();
+    var policy = config == null ? null : config.Operator;
+    if (policy == null || policy.Trim() == "") {
+      throw new NotAuthorized($"`{verb}` is reserved for this app's memory operator (this app has not declared "
+        + "`app.Memory = new MemoryConfig { Operator = <policy> }`, so it has not authorized anyone to manage its memory).");
+    }
+    if (!Security.Check(policy)) {
+      throw new NotAuthorized($"`{verb}` is reserved for this app's memory operator — the `{policy}` policy does not admit "
+        + "the current principal.");
+    }
+  }
+}

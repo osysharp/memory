@@ -1,0 +1,9 @@
+namespace Osysharp.Memory;
+
+public enum LinkKind {
+  Citation,           // 0
+  CrossReference,     // 1
+  DerivedFrom,        // 2
+  Bookmark,           // 3
+  Supersedes,         // 4
+}

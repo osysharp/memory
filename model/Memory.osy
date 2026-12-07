@@ -1,5 +1,12 @@
-// `Memory.` — the verbs an app writes.
 namespace Osysharp.Memory;
+
+// `Memory.` — the verbs an app writes, and the kit's half of a search (MEM-KIT §2): the platform's `VectorSearch.Search`
+// finds the memory rows the caller may read, and everything a hit says on top of its text is said here — the `related:`
+// hops it reached them by, where in the source the text sits, its record's name, and what that record is linked to.
+//
+// ⚑ READER-SAFE, AND NOT BY TRUST. The rows come from the store's secured search, so a hit the caller may not read never
+//   exists here. What the search adds is WORDS ABOUT OTHER ROWS (a link's reason, a target's label), and each is shown
+//   only after `Records.Find` read the row it is about back through the caller's own security.
 
 public class Memory {
   /// What this app remembers that answers `query`, best first — only memory the caller may read. `about:` narrows to
@@ -9,7 +16,7 @@ public class Memory {
   public static List<SearchHit> Search(string query, Entity[]? about = null, int limit = 20, double threshold = 0.5,
       string? keyword = null, List<string>? of = null, Entity[]? by = null, List<MemoryKind>? kinds = null,
       MemoryOrigin? origin = null, int related = 0) {
-    return SearchMemory(query, about, limit, threshold, keyword, of, by, kinds, origin, related);
+    return RunSearch(query, about, limit, threshold, keyword, of, by, kinds, origin, related);
   }
 
   /// The same search with a `decimal` threshold — the stdlib verb took any number, and `decimal` and `double` never
@@ -18,7 +25,7 @@ public class Memory {
   public static List<SearchHit> Search(string query, Entity[]? about, int limit, decimal threshold,
       string? keyword = null, List<string>? of = null, Entity[]? by = null, List<MemoryKind>? kinds = null,
       MemoryOrigin? origin = null, int related = 0) {
-    return SearchMemory(query, about, limit, (double)threshold, keyword, of, by, kinds, origin, related);
+    return RunSearch(query, about, limit, (double)threshold, keyword, of, by, kinds, origin, related);
   }
 
   /// Whether `Search` ranks by MEANING here — true when the app has an embedder (its `app.Embedding`, with its key set).
@@ -32,13 +39,13 @@ public class Memory {
   /// hit about either record, and follows the link when asked to (`related:`).
   public static bool Link(Entity a, Entity b, LinkKind @as = LinkKind.CrossReference, string? label = null,
       string? reason = null, string? reverseLabel = null, string? reverseReason = null) {
-    StateLink(a, b, @as, label, reason, reverseLabel, reverseReason);
+    Link.State(a, b, @as, label, reason, reverseLabel, reverseReason);
     return true;
   }
 
   /// Withdraw the links between `a` and `b`, whichever way they were stated. How many were removed.
   public static int Unlink(Entity a, Entity b) {
-    return WithdrawLinks(a, b);
+    return Link.Withdraw(a, b);
   }
 
   /// Put `file`'s text into memory about `about`, authored by whoever is signed in. True when it is queued: indexing a
@@ -60,33 +67,285 @@ public class Memory {
   /// What this app's memory costs, and what a `Prune` at `unusedSince` would free — counted with the prune's own rule.
   /// The app's memory operator only.
   public static MemoryStatistics Statistics(DateTime unusedSince) {
-    RequireMemoryOperator("Memory.Statistics");
+    MemoryConfig.RequireOperator("Memory.Statistics");
     return VectorStore.Statistics(unusedSince);
   }
 
   /// Drop the search vector from derived memory nothing has returned since `unusedSince`. The text stays, and memory
   /// somebody chose to keep is never touched. How many entries lost their vector. The app's memory operator only.
   public static int Prune(DateTime unusedSince) {
-    RequireMemoryOperator("Memory.Prune");
+    MemoryConfig.RequireOperator("Memory.Prune");
     return VectorStore.DropUnusedVectors(unusedSince);
+  }
+
+  /// Where a hit's text sits in its source — read off the matched row's metadata and its passage parent's.
+  internal sealed class Citation {
+    public string? Section;
+    public int? SourceOffset;
+    public int? MatchOffset;
+    public int? MatchLength;
+    public int? PageFrom;
+    public int? PageTo;
+    public string? Document;
+  }
+
+  /// One memory row's metadata, as the indexer writes it. Every field is optional: absence is ordinary, not a fault.
+  internal sealed class CitedRange {
+    public string? sectionHeader;
+    public int? startOffset;
+    public int? length;
+    public int? pageFrom;
+    public int? pageTo;
+    public string? document;
+  }
+
+  /// What a hit's record connects to: at most five links, and how many the cap left out (null when none were).
+  internal sealed class LinkAnnotation {
+    public List<MemoryLink> Links;
+    public int? Elided;
+  }
+
+  private static List<SearchHit> RunSearch(string query, Entity[]? about, int limit, double threshold, string? keyword,
+      List<string>? of, Entity[]? by, List<MemoryKind>? kinds, MemoryOrigin? origin, int related) {
+    if (query == null) {
+      throw new ArgumentException("`Memory.Search` requires a `query` string");
+    }
+    // Bounded, and bounded LOUDLY: each hop multiplies the reachable set, so an unbounded walk makes `about:` mean nothing,
+    // and a clamp would answer a different question in silence.
+    if (related < 0 || related > 3) {
+      throw new ArgumentException($"`Memory.Search` `related:` follows 0 to 3 link hops, not {related}");
+    }
+    // A hop needs somewhere to hop FROM: following links out of the whole corpus reaches everything linked to anything.
+    if (related > 0 && about == null) {
+      throw new ArgumentException("`Memory.Search` `related:` follows links out from `about:` — name the entities to start from");
+    }
+
+    var named = IdsOf(about);
+    // `related:` — the rows reached join `about:`, are not re-scored, and say how they were reached in `Via`. No seeds is not
+    // an error: `about:` may be an empty list, and following links out of nothing is honestly nothing.
+    var via = new Dictionary<Guid, string>();
+    List<Guid>? hops = null;
+    if (related > 0 && named.Count > 0) {
+      var reached = FollowLinks(named, related, via);
+      if (reached.Count > 0) { hops = reached; }
+    }
+
+    var found = VectorSearch.Search(new VectorQuery {
+      Query = query,
+      About = named.Count > 0 ? named : null,
+      Hops = hops,
+      Of = of,
+      By = by == null ? null : IdsOf(by),
+      Kinds = kinds,
+      Origin = origin,
+      Keyword = keyword,
+      Limit = limit,
+      Threshold = (decimal)threshold,
+    });
+
+    // WHICH RECORD, in words — resolved now rather than stored on the row, so a rename never leaves a stale citation.
+    var types = new List<string>();
+    var ids = new List<Guid>();
+    foreach (var h in found) {
+      types.Add(h.SourceEntityType);
+      ids.Add(h.SourceEntityId);
+    }
+    var sources = Records.Find(types, ids);
+    var names = Records.Labels(sources);
+    var labelOf = new Dictionary<Guid, string>();
+    for (var i = 0; i < sources.Count; i++) {
+      if (names[i] != "") { labelOf[sources[i].Id] = names[i]; }
+    }
+
+    var linksOf = Annotate(ids);
+
+    var hits = new List<SearchHit>();
+    foreach (var h in found) {
+      var cited = Cite(h.Metadata, h.ParentMetadata, h.Content.Length);
+      var hit = new SearchHit {
+        Content = h.Content,
+        Score = h.Score,
+        SourceEntityId = h.SourceEntityId,
+        SourceEntityType = h.SourceEntityType,
+        Kind = h.Kind,
+        Distance = h.Distance,
+        // MARKED, not blended: a hit reached by a link says so here and competes on the same distance as the rest.
+        Via = via.ContainsKey(h.SourceEntityId) ? via[h.SourceEntityId] : null,
+        SourceLabel = labelOf.ContainsKey(h.SourceEntityId) ? labelOf[h.SourceEntityId] : null,
+        Section = cited.Section,
+        SourceOffset = cited.SourceOffset,
+        MatchOffset = cited.MatchOffset,
+        MatchLength = cited.MatchLength,
+        PageFrom = cited.PageFrom,
+        PageTo = cited.PageTo,
+        SourceDocument = cited.Document,
+        RememberedAt = h.RememberedAt,
+        Origin = h.Origin,
+        AuthoredBy = h.AuthoredBy,
+      };
+      if (linksOf.ContainsKey(h.SourceEntityId)) {
+        hit.Links = linksOf[h.SourceEntityId].Links;
+        hit.LinksElided = linksOf[h.SourceEntityId].Elided;
+      }
+      hits.Add(hit);
+    }
+    return hits;
+  }
+
+  /// The ids of these rows, in order — empty for none.
+  private static List<Guid> IdsOf(Entity[]? rows) {
+    var ids = new List<Guid>();
+    if (rows == null) { return ids; }
+    foreach (var r in rows) {
+      if (r != null && !ids.Contains(r.Id)) { ids.Add(r.Id); }
+    }
+    return ids;
+  }
+
+  /// The ids among both ends of these links that the caller may read — one secured read per type.
+  private static List<Guid> ReadableEnds(List<LinkEnd> ends) {
+    var types = new List<string>();
+    var ids = new List<Guid>();
+    foreach (var e in ends) {
+      types.Add(e.FromType);
+      ids.Add(e.FromId);
+      types.Add(e.ToType);
+      ids.Add(e.ToId);
+    }
+    var readable = new List<Guid>();
+    if (ids.Count == 0) { return readable; }
+    foreach (var r in Records.Find(types, ids)) { readable.Add(r.Id); }
+    return readable;
+  }
+
+  /// `related:` — breadth-first over `Link` from the seeds: the rows reached, and in `via` the words that reached each.
+  ///
+  /// SECURITY-INVARIANT(related-hop-needs-both-ends-readable): an edge is followed and quoted only when the caller may read
+  /// BOTH its ends. The reached row's own memory is gated by its type's read filter, but the link's words describe the
+  /// pair, so a caller who cannot read the end they came from would learn about it from the reason at the end they can.
+  /// The shortest path wins; several links reaching a row at the same hop are all named; a longer path reads as a path.
+  /// Guarded by tests/search.test.osy.
+  private static List<Guid> FollowLinks(List<Guid> seeds, int hops, Dictionary<Guid, string> via) {
+    var reached = new List<Guid>();
+    var seen = new List<Guid>();
+    foreach (var s in seeds) { seen.Add(s); }
+    var frontier = seeds;
+    for (var hop = 0; hop < hops && frontier.Count > 0; hop++) {
+      var ends = Osysharp.Memory.Link.EndsAt(frontier);
+      // Naming a row in `about:` is not being allowed to read it, so the near end is checked as well as the far one.
+      var readable = ReadableEnds(ends);
+
+      // Everything new this hop, with every path that reached it — collected before any is written, so two links arriving
+      // at one row at the same depth are both accounted for.
+      var order = new List<Guid>();
+      var arrivals = new Dictionary<Guid, List<string>>();
+      foreach (var e in ends) {
+        if (seen.Contains(e.ToId)) { continue; }
+        if (!readable.Contains(e.FromId) || !readable.Contains(e.ToId)) { continue; }
+        var path = via.ContainsKey(e.FromId) ? via[e.FromId] + " → " + e.Words : e.Words;
+        if (!arrivals.ContainsKey(e.ToId)) {
+          arrivals[e.ToId] = new List<string>();
+          order.Add(e.ToId);
+        }
+        if (!arrivals[e.ToId].Contains(path)) { arrivals[e.ToId].Add(path); }
+      }
+      if (order.Count == 0) { break; }
+
+      frontier = new List<Guid>();
+      foreach (var id in order) {
+        seen.Add(id);
+        reached.Add(id);
+        frontier.Add(id);
+        via[id] = string.Join(" · ", arrivals[id].OrderBy(t => t).ToList());
+      }
+    }
+    return reached;
+  }
+
+  /// What each of these rows connects to — an annotation on what was found, not a hop: it changes no ranking.
+  ///
+  /// SECURITY-INVARIANT(link-annotation-shows-only-readable-targets): a link whose far end the caller may not read is absent
+  /// and is NOT counted in `LinksElided` — the count of what security removed would itself be the disclosure. At most five
+  /// per hit, newest first. Guarded by tests/search.test.osy.
+  private static Dictionary<Guid, LinkAnnotation> Annotate(List<Guid> anchors) {
+    var byAnchor = new Dictionary<Guid, LinkAnnotation>();
+    var ends = Osysharp.Memory.Link.EndsAt(anchors);
+
+    var types = new List<string>();
+    var ids = new List<Guid>();
+    foreach (var e in ends) {
+      types.Add(e.ToType);
+      ids.Add(e.ToId);
+    }
+    if (ids.Count == 0) { return byAnchor; }
+    var targets = Records.Find(types, ids);
+    var names = Records.Labels(targets);
+    var readable = new List<Guid>();
+    var labelOf = new Dictionary<Guid, string>();
+    for (var i = 0; i < targets.Count; i++) {
+      readable.Add(targets[i].Id);
+      if (names[i] != "") { labelOf[targets[i].Id] = names[i]; }
+    }
+
+    // Each anchor's readable ends, gathered in one pass over the ends read above.
+    var endsOf = new Dictionary<Guid, List<LinkEnd>>();
+    foreach (var e in ends) {
+      if (!readable.Contains(e.ToId)) { continue; }
+      if (!endsOf.ContainsKey(e.FromId)) { endsOf[e.FromId] = new List<LinkEnd>(); }
+      endsOf[e.FromId].Add(e);
+    }
+
+    foreach (var anchor in anchors) {
+      if (byAnchor.ContainsKey(anchor) || !endsOf.ContainsKey(anchor)) { continue; }
+      var visible = endsOf[anchor].OrderByDescending(e => e.CreatedAt).ToList();
+      var links = new List<MemoryLink>();
+      foreach (var e in visible.Take(5).ToList()) {
+        links.Add(new MemoryLink {
+          TargetType = e.ToType, TargetId = e.ToId,
+          TargetLabel = labelOf.ContainsKey(e.ToId) ? labelOf[e.ToId] : null,
+          Label = e.Label, Reason = e.Reason, Kind = e.Kind,
+        });
+      }
+      byAnchor[anchor] = new LinkAnnotation { Links = links, Elided = visible.Count > 5 ? visible.Count - 5 : null };
+    }
+    return byAnchor;
+  }
+
+  /// Where a hit came from. The CHILD is what matched and carries its own range in the source; the PARENT is what is
+  /// returned and carries where the answer begins there — so the highlight inside the returned text is their difference.
+  private static Citation Cite(string? childJson, string? parentJson, int contentLength) {
+    var cited = new Citation();
+    var child = RangeOf(childJson);
+    if (child == null) { return cited; }
+    var parent = RangeOf(parentJson);
+    // The ANSWER's position, pages and document are the parent's when there is one, because the parent is what was returned.
+    var answer = parent != null ? parent : child;
+    cited.SourceOffset = answer.startOffset;
+    cited.Section = parent != null && parent.sectionHeader != null ? parent.sectionHeader : child.sectionHeader;
+    cited.PageFrom = answer.pageFrom;
+    cited.PageTo = answer.pageTo;
+    cited.Document = parent != null && parent.document != null ? parent.document : child.document;
+    // The highlight only when match and answer are different rows, and RANGE-CHECKED rather than trusted: a re-chunk or a
+    // restored backup can leave a child describing text the parent no longer holds, and an out-of-range highlight is a
+    // wrong citation, not a smaller one.
+    if (parent != null && child.startOffset != null && parent.startOffset != null && child.length != null) {
+      var relative = child.startOffset.Value - parent.startOffset.Value;
+      if (relative >= 0 && child.length.Value >= 0 && relative + child.length.Value <= contentLength) {
+        cited.MatchOffset = relative;
+        cited.MatchLength = child.length;
+      }
+    }
+    return cited;
+  }
+
+  /// One row's metadata, or null when it has none or it cannot be read — malformed metadata is a row that cannot say where
+  /// it came from, and must never fail the search: the text the caller asked for is already in hand.
+  private static CitedRange? RangeOf(string? json) {
+    if (json == null || json.Trim() == "") { return null; }
+    try {
+      return JsonSerializer.Deserialize<CitedRange>(json);
+    }
+    catch (Exception e) { return null; }
   }
 }
 
-/// SECURITY-INVARIANT(memory-operator-gate): `Memory.Statistics` and `Memory.Prune` run only for a principal the app's
-/// declared operator policy admits (`app.Memory = new MemoryConfig { Operator = IsOperator }`). No declaration means
-/// NOBODY — a prune is destructive, so the failure direction is not a matter of taste — and the authority is asked
-/// before the cutoff is even read, so a caller who may not prune cannot tell a valid cutoff from an invalid one by the
-/// error. The store's own count and prune are private to this package (`VectorStore.*`), so this is the only door.
-/// Guarded by tests/operator.test.osy.
-void RequireMemoryOperator(string verb) {
-  var config = MemoryConfig.FirstOrDefault();
-  var policy = config == null ? null : config.Operator;
-  if (policy == null || policy.Trim() == "") {
-    throw new NotAuthorized($"`{verb}` is reserved for this app's memory operator (this app has not declared "
-      + "`app.Memory = new MemoryConfig { Operator = <policy> }`, so it has not authorized anyone to manage its memory).");
-  }
-  if (!Security.Check(policy)) {
-    throw new NotAuthorized($"`{verb}` is reserved for this app's memory operator — the `{policy}` policy does not admit "
-      + "the current principal.");
-  }
-}

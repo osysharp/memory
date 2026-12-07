@@ -1,0 +1,18 @@
+# restructure.map — written by `osy restructure --apply`: old key -> new key, one line per moved declaration.
+# Read by the deploy and by repository checks that key by name. Keep it until the deployed move has passed them.
+Osysharp.Memory.Annotate -> Osysharp.Memory.Memory.Annotate
+Osysharp.Memory.Citation -> Osysharp.Memory.Memory.Citation
+Osysharp.Memory.Cite -> Osysharp.Memory.Memory.Cite
+Osysharp.Memory.CitedRange -> Osysharp.Memory.Memory.CitedRange
+Osysharp.Memory.EndsAt -> Osysharp.Memory.Link.EndsAt
+Osysharp.Memory.FollowLinks -> Osysharp.Memory.Memory.FollowLinks
+Osysharp.Memory.IdsOf -> Osysharp.Memory.Memory.IdsOf
+Osysharp.Memory.LinkAnnotation -> Osysharp.Memory.Memory.LinkAnnotation
+Osysharp.Memory.RangeOf -> Osysharp.Memory.Memory.RangeOf
+Osysharp.Memory.ReadableEnds -> Osysharp.Memory.Memory.ReadableEnds
+Osysharp.Memory.RequireMemoryOperator -> Osysharp.Memory.MemoryConfig.RequireOperator
+Osysharp.Memory.Said -> Osysharp.Memory.Link.Said
+Osysharp.Memory.SearchMemory -> Osysharp.Memory.Memory.RunSearch
+Osysharp.Memory.StateLink -> Osysharp.Memory.Link.State
+Osysharp.Memory.WithdrawLinks -> Osysharp.Memory.Link.Withdraw
+Osysharp.Memory.Words -> Osysharp.Memory.Link.Words

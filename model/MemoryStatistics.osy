@@ -1,0 +1,28 @@
+namespace Osysharp.Memory;
+
+/// What this app's memory COSTS and how much of it is still earning its keep — `Memory.Statistics(before)`.
+public sealed class MemoryStatistics {
+  /// What this app's memory ACTUALLY occupies on disk — its rows, its text, and every index over them.
+  public long? StoredBytes;
+  /// Every memory entry this app holds.
+  public int Entries;
+  /// How many carry a VECTOR — the number that costs money. Text is cheap; a vector is ~3 KB a row and is what
+  /// makes the corpus expensive to store and to search.
+  public int Vectors;
+  /// Roughly what those vectors occupy, in bytes. An estimate of storage, not of a bill: the real figure depends
+  /// on the index the database keeps beside them.
+  public long VectorBytes;
+  /// Memory that FOLLOWS THE DATA — a property's chunks, a document's sections, an entity snapshot. Its text is
+  /// still in the record it came from, so dropping its vector costs a re-embed and nothing else.
+  public int Derived;
+  /// Memory somebody CHOSE to keep — a conversation turn, a remembered file. It exists nowhere else, so pruning
+  /// never touches it. This is the floor: no cutoff, however aggressive, reclaims any of it.
+  public int Authored;
+  /// How many entries no search has ever returned. The strongest single signal that a corpus is carrying weight
+  /// it does not need — though a rare question nobody has asked yet looks exactly the same.
+  public int NeverUsed;
+  /// What a `Memory.Prune` at the cutoff you passed would release, counted with that verb's own filter.
+  public int Reclaimable;
+  /// Roughly how many bytes that would free.
+  public long ReclaimableBytes;
+}

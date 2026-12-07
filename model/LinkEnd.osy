@@ -1,0 +1,14 @@
+namespace Osysharp.Memory;
+
+/// One link read from one end: the row it is shown from, the row at the other end, and the words in that direction.
+sealed class LinkEnd {
+  public string FromType;
+  public Guid FromId;
+  public string ToType;
+  public Guid ToId;
+  public string? Label;
+  public string? Reason;
+  public LinkKind Kind;
+  public DateTime? CreatedAt;
+  public string Words;
+}

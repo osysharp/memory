@@ -1,0 +1,134 @@
+namespace Osysharp.Memory;
+
+// A stated relationship between any two records — the row `Memory.Link` writes and `Memory.Unlink` removes.
+
+/// A stated relationship between any two entity instances — "this deal supersedes that one".
+[Index(SourceId)]
+[Index(TargetId)]
+[Index(SourceId, Kind)]
+[Index(TargetId, Kind)]
+internal sealed entity Link {
+  [CreatedAt] DateTime? CreatedAt;
+  [ModifiedAt] DateTime? ModifiedAt;
+  /// EntityMetadata ID of the source entity type
+  Guid SourceTypeId;
+  /// The source entity instance ID
+  Guid SourceId;
+  /// EntityMetadata ID of the target entity type
+  Guid TargetTypeId;
+  /// The target entity instance ID
+  Guid TargetId;
+  /// Short display label read SOURCE→TARGET, e.g. "supersedes".
+  [MaxLength(500)] string? ForwardLabel;
+  /// Why this link exists, stated from the SOURCE's side: "renegotiated after the Q2 review".
+  string? ForwardReason;
+  /// The same link read TARGET→SOURCE, e.g. "superseded by". Falls back to the forward text when absent, which is
+  /// right for a symmetric kind (`CrossReference`) and wrong for every asymmetric one.
+  [MaxLength(500)] string? ReverseLabel;
+  /// Why this link exists, stated from the TARGET's side: "superseded by the Q3 deal at better terms".
+  string? ReverseReason;
+  /// What kind of link this is
+  LinkKind Kind;
+  /// What the location detail addresses, when the link points INTO something — a page, a section, a message.
+  /// Null for the ordinary case: a link between two rows is about the rows, not a place inside them.
+  LinkLocationType? LocationType;
+  /// Type-specific: { page: 12 }, { section: '3.2' }, { messageId: '...' }. Null when the link addresses no
+  /// location.
+  Json? LocationDetail;
+  /// Classification level name inherited from cited source (null = unclassified)
+  [MaxLength(100)] string? DataClassification;
+  /// WHO stated this link — the app-`[Principal]` that asserted the two records are related, matched to the app's
+  /// own principal entity at runtime (the baseline ships no `[Principal]`, so there is no type to FK).
+  [Required] Guid Principal;
+
+  security {
+    // Links are read by the memory verbs alone (`Link` is internal, so no app code names it), and what a reader is shown
+    // of one is filtered by whether they may read the record at its other end.
+    // ⚠ No `when` here: an internal kit entity's rule cannot carry a predicate (EMIT_ERROR, measured). Who may write is
+    //   said instead on the only two functions that can — `[Authorize(IsAuthenticated)]` on each.
+    allow read, create, delete;
+    // SECURITY-INVARIANT(memory-link-author-is-the-session-principal): a link is written only by `Link.State`, which
+    // takes its author from the session and never from an argument, so nobody can state a link in another's name; and
+    // a link is a claim once made — withdrawn, never re-worded or re-pointed. Guarded by
+    // MemoryLinkReasonTests.ALinkIsONERowCarryingBothSidesAndItsAuthor (it reads the row the kit wrote).
+    deny create except via State;
+    deny delete except via Withdraw;
+    deny update;
+  }
+
+  /// State a link from `a` to `b` — what `Memory.Link` does. Refused for a row linked to itself, and with nobody signed in.
+  [Authorize(IsAuthenticated)]
+  internal static Link State(Entity a, Entity b, LinkKind kind, string? label, string? reason, string? reverseLabel, string? reverseReason) {
+    if (a == null || b == null) {
+      throw new ArgumentException("Memory.Link needs the two rows to relate, e.g. `Memory.Link(dealA, dealB)`.");
+    }
+    if (a.Id == b.Id && Records.Type(a) == Records.Type(b)) {
+      throw new ArgumentException("Memory.Link: a row cannot be linked to itself.");
+    }
+    // The acting principal AUTHORS the link: a stated relationship is somebody's claim, and anonymous is a refusal.
+    var author = Security.CurrentUserId;
+    if (author == null) {
+      throw new InvalidOperationException("Memory.Link records WHO stated the link, and this call has no authenticated "
+        + "principal. Call it from an authenticated context (in a test, `runas (SomePrincipal)`).");
+    }
+    return new Link {
+      SourceTypeId = Records.TypeId(a), SourceId = a.Id,
+      TargetTypeId = Records.TypeId(b), TargetId = b.Id,
+      Kind = kind,
+      ForwardLabel = Words(label), ForwardReason = Words(reason),
+      ReverseLabel = Words(reverseLabel), ReverseReason = Words(reverseReason),
+      Principal = author.Value,
+    };
+  }
+
+  /// Withdraw every link between `a` and `b`, in either direction — what `Memory.Unlink` does. How many were removed.
+  [Authorize(IsAuthenticated)]
+  internal static int Withdraw(Entity a, Entity b) {
+    if (a == null || b == null) {
+      throw new ArgumentException("Memory.Unlink needs the two rows, e.g. `Memory.Unlink(dealA, dealB)`.");
+    }
+    // Either direction: `Unlink(a, b)` and `Unlink(b, a)` name the same link — which end was the source is storage.
+    var links = Link.Where(l => (l.SourceId == a.Id && l.TargetId == b.Id) || (l.SourceId == b.Id && l.TargetId == a.Id)).ToList();
+    foreach (var l in links) { l.Delete(); }
+    return links.Count;
+  }
+
+  /// Empty words are no words: a link stated with "" reads as one stated with nothing.
+  private static string? Words(string? text) { return text == null || text.Trim() == "" ? null : text; }
+
+  /// A link's words in one direction: label and reason joined, or the link's kind when it states neither — an empty `Via`
+  /// would read as a third state beside "reached" and "direct hit".
+  private static string Said(string? label, string? reason, LinkKind kind) {
+    var parts = new List<string>();
+    if (label != null && label.Trim() != "") { parts.Add(label); }
+    if (reason != null && reason.Trim() != "") { parts.Add(reason); }
+    return parts.Count > 0 ? string.Join(" — ", parts) : $"{kind}";
+  }
+
+  /// Every link touching these rows, read from the end that is one of them. DIRECTION DECIDES THE WORDS: arriving at the
+  /// target reads forward, arriving at the source reads reverse, and the reverse falls back to the forward when it states
+  /// none — right for a symmetric kind, and all a link that stated one side has to offer.
+  internal static List<LinkEnd> EndsAt(List<Guid> rows) {
+    var ends = new List<LinkEnd>();
+    if (rows.Count == 0) { return ends; }
+    foreach (var l in Link.Where(l => rows.Contains(l.SourceId) || rows.Contains(l.TargetId)).ToList()) {
+      if (rows.Contains(l.SourceId)) {
+        ends.Add(new LinkEnd {
+          FromType = Records.TypeName(l.SourceTypeId), FromId = l.SourceId, ToType = Records.TypeName(l.TargetTypeId), ToId = l.TargetId,
+          Label = l.ForwardLabel, Reason = l.ForwardReason, Kind = l.Kind, CreatedAt = l.CreatedAt,
+          Words = Said(l.ForwardLabel, l.ForwardReason, l.Kind),
+        });
+      }
+      if (rows.Contains(l.TargetId)) {
+        var label = l.ReverseLabel != null ? l.ReverseLabel : l.ForwardLabel;
+        var reason = l.ReverseReason != null ? l.ReverseReason : l.ForwardReason;
+        ends.Add(new LinkEnd {
+          FromType = Records.TypeName(l.TargetTypeId), FromId = l.TargetId, ToType = Records.TypeName(l.SourceTypeId), ToId = l.SourceId,
+          Label = label, Reason = reason, Kind = l.Kind, CreatedAt = l.CreatedAt,
+          Words = Said(label, reason, l.Kind),
+        });
+      }
+    }
+    return ends;
+  }
+}

@@ -1,0 +1,160 @@
+# restructure.plan — Osysharp.Memory
+# Written by `osy restructure --plan`. It changes no source: review it in a diff, then choose
+#   a home: add `pin <Name> -> <Type>` under "pins";
+#   a name: edit the third column of its line in the rename list;
+#   a class or an actor stays a type where it is: add `keep <Name>` under "pins";
+#   a narrower member: add `private <Name>` or `internal <Name>` under "pins" (the tool never narrows by itself).
+# Run `osy restructure --plan` again: it keeps your lines and checks each one.
+# `osy restructure --apply` moves exactly the rows below, and refuses a plan the code no longer gives.
+#
+# folder: the whole package
+# 25 declarations: 16 given a home (0 as instance members, 0 beside their type), 0 tied, 0 with no home, 9 stay.
+# names: 4 renamed, 0 need a name, 12 keep theirs.
+
+## dependents — 12 projects use the package: read for what they name, rewritten by --apply, checked and tested with it
+../../Apps/docket                           app
+../../Apps/harbour                          app
+../../Apps/recall-osy                       app
+../../demo/memory-lab                       app
+../conversations                            package
+../conversations-machine-translation/tests  app
+../conversations/tests                      app
+../knowledge-base                           package
+../knowledge-base/tests                     app
+../memory-testing                           package
+../memory-testing/tests                     app
+../privacy-conversations/tests              app
+
+## docs — 7 pages read, 27 osy samples: rewritten by --apply through the same map; a part of a sample that does not parse is left as it is
+../../Docs/reference/local/reading-a-capability.md
+../../Docs/reference/project/manifest.md
+../../Docs/reference/stdlib/vector-store.md
+../../Docs/reference/testing/test-embedder.md
+../../Docs/reference/types/use.md
+../../Docs/reference/ui/knowledge-kit.md
+../../Docs/reference/ui/stemming-kit.md
+# left untouched, does not parse as Osy#: ../../Docs/reference/project/manifest.md:28
+# left untouched, does not parse as Osy#: ../../Docs/reference/project/manifest.md:35
+# left untouched, does not parse as Osy#: ../../Docs/reference/stdlib/vector-store.md:39
+# left untouched, does not parse as Osy#: ../../Docs/reference/stdlib/vector-store.md:108
+# left untouched, does not parse as Osy#: ../../Docs/reference/testing/test-embedder.md:38
+# left untouched, does not parse as Osy#: ../../Docs/reference/testing/test-embedder.md:46
+# left untouched, does not parse as Osy#: ../../Docs/reference/types/use.md:37
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/knowledge-kit.md:50
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/knowledge-kit.md:60
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/knowledge-kit.md:66
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/knowledge-kit.md:73
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/knowledge-kit.md:81
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/knowledge-kit.md:88
+# left untouched, does not parse as Osy#: ../../Docs/reference/ui/stemming-kit.md:36
+
+## prose that may name a moved declaration — bare words, not rewritten: read each, and rewrite the ones that mean it
+# ../../Apps/harbour/locales/ar.Osysharp.Composer.osy:466: Said
+# ../../Apps/harbour/locales/ar.Osysharp.Composer.osy:469: Said
+# ../../Apps/harbour/locales/sv.Osysharp.Composer.osy:466: Said
+# ../../Apps/harbour/locales/sv.Osysharp.Composer.osy:469: Said
+# ../../Apps/harbour/model/look/frame.osy:227: Words
+# ../../Apps/harbour/model/tickets/ticket.osy:126: Said
+# ../../Apps/harbour/model/tickets/ticket.osy:542: Said
+# ../../Apps/harbour/model/tickets/views.osy:28: Said
+# ../../Apps/harbour/tests/fields.test.osy:582: Said
+# ../conversations/model/Code.osy:115: Words
+# ../conversations/model/Continuation.osy:78: Said
+# ../memory-testing/model/WordsEmbedder.osy:14: Words
+# ../memory-testing/model/WordsEmbedder.osy:8: Words
+# model/Memory.osy:47: Said
+
+## homes — name, kind, home, as; why; how many references name it
+Annotate                function  -> Memory              static              # returns its type · 1 reference in 1 file
+Citation                class     -> Memory              nested class        # its one caller · 2 references in 1 file
+Cite                    function  -> Memory              static              # returns its type · 1 reference in 1 file
+CitedRange              class     -> Memory              nested class        # its one caller · 2 references in 1 file
+EndsAt                  function  -> Link                static              # names it most · 2 references in 1 file
+FollowLinks             function  -> Memory              static              # its users · 1 reference in 1 file
+IdsOf                   function  -> Memory              static              # its users · 2 references in 1 file
+LinkAnnotation          class     -> Memory              nested class        # its one caller · 3 references in 1 file
+RangeOf                 function  -> Memory              static              # returns its type · 2 references in 1 file
+ReadableEnds            function  -> Memory              static              # its users · 1 reference in 1 file
+RequireMemoryOperator   function  -> MemoryConfig        static              # names it most · 2 references in 1 file
+Said                    function  -> Link                static              # its users · 2 references in 1 file
+SearchMemory            function  -> Memory              static              # its users · 2 references in 1 file
+StateLink               function  -> Link                static              # named in Link's security · 2 references in 2 files
+WithdrawLinks           function  -> Link                static              # named in Link's security · 2 references in 2 files
+Words                   function  -> Link                static              # its users · 4 references in 1 file
+
+## files — each goes to a file of its own, named after it, beside the one it leaves (the layout: a file is about one thing)
+MemoryConfig            entity    -> model/MemoryConfig.osy  # from model/Config.osy
+Link                    entity    -> model/Link.osy          # from model/Links.osy
+LinkEnd                 class     -> model/LinkEnd.osy       # from model/Search.osy
+LinkKind                enum      -> model/LinkKind.osy      # from model/Shapes.osy
+LinkLocationType        enum      -> model/LinkLocationType.osy # from model/Shapes.osy
+MemoryLink              class     -> model/MemoryLink.osy    # from model/Shapes.osy
+MemoryStatistics        class     -> model/MemoryStatistics.osy # from model/Shapes.osy
+SearchHit               class     -> model/SearchHit.osy     # from model/Shapes.osy
+
+## stays
+Link                    entity    # a type of its own
+LinkEnd                 class     # kept a type of its own: your `keep` line
+LinkKind                enum      # an enum keeps its name and place (it may type a stored field)
+LinkLocationType        enum      # an enum keeps its name and place (it may type a stored field)
+Memory                  class     # a class with behaviour stays its own type
+MemoryConfig            entity    # a type of its own
+MemoryLink              class     # kept a type of its own: your `keep` line
+MemoryStatistics        class     # kept a type of its own: your `keep` line
+SearchHit               class     # kept a type of its own: your `keep` line
+
+## ties — nothing is guessed: each stays where it is until you pin it
+
+## no home — nothing ties it to one of the folder's types; it stays
+
+## could be instance — its first parameter is its home, but it is published by name, a saga undo calls it, it has overloads, a caller passes null or it is [JudgedFor] a parameter, so it stays static
+
+## could be private — every reference is inside its home; the tool never narrows, a reviewer may (`private <Name>` under "pins")
+Annotate
+Cite
+FollowLinks
+IdsOf
+RangeOf
+ReadableEnds
+Said
+SearchMemory
+Words
+
+## internal components — public, and drawn only by the package's own components: --apply writes `internal component` (a public component is the package's surface; draw it from an app, or name it in the package's docs, to keep it public)
+
+## pins
+keep LinkEnd
+keep MemoryLink
+keep MemoryStatistics
+keep SearchHit
+private Annotate
+private Cite
+internal EndsAt
+private FollowLinks
+private IdsOf
+private RangeOf
+private ReadableEnds
+internal RequireMemoryOperator
+private Said
+private SearchMemory
+internal StateLink
+internal WithdrawLinks
+private Words
+
+## rename list — old name, the tool's proposal, the name it gets. Edit the third column to choose another.
+Annotate                Memory.Annotate                     Memory.Annotate
+Citation                Memory.Citation                     Memory.Citation
+Cite                    Memory.Cite                         Memory.Cite
+CitedRange              Memory.CitedRange                   Memory.CitedRange
+EndsAt                  Link.EndsAt                         Link.EndsAt
+FollowLinks             Memory.FollowLinks                  Memory.FollowLinks
+IdsOf                   Memory.IdsOf                        Memory.IdsOf
+LinkAnnotation          Memory.LinkAnnotation               Memory.LinkAnnotation
+RangeOf                 Memory.RangeOf                      Memory.RangeOf
+ReadableEnds            Memory.ReadableEnds                 Memory.ReadableEnds
+RequireMemoryOperator   MemoryConfig.RequireMemoryOperator  MemoryConfig.RequireOperator        # yours
+Said                    Link.Said                           Link.Said
+SearchMemory            Memory.SearchMemory                 Memory.RunSearch                    # needs a name: taken by another member (`Search`); yours
+StateLink               Link.StateLink                      Link.State                          # needs a name: one word (candidate `State`); yours
+WithdrawLinks           Link.WithdrawLinks                  Link.Withdraw                       # needs a name: one word (candidate `Withdraw`); yours
+Words                   Link.Words                          Link.Words

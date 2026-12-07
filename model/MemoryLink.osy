@@ -1,0 +1,20 @@
+namespace Osysharp.Memory;
+
+/// What a hit's record CONNECTS to, and why — a readable pointer plus the link's own stated words.
+public sealed class MemoryLink {
+  /// The NAME of the entity type this points at. Without it the id is unusable — a caller cannot load the row,
+  /// group by type, or render a link from an id alone.
+  public string TargetType;
+  /// The row this points at, for a caller with tools to go and look.
+  public Guid TargetId;
+  /// The target's own `semantic` render — the same human name a hit carries in `SourceLabel`. A GUID is not a
+  /// pointer anybody can read.
+  public string? TargetLabel;
+  /// The short label, read in the direction this link is being shown FROM: "supersedes" from the source's end,
+  /// "superseded by" from the target's. A single label cannot be read backwards.
+  public string? Label;
+  /// The link's own words, in that same direction: "renegotiated after the Q2 review".
+  public string? Reason;
+  /// What kind of relationship this is.
+  public LinkKind Kind;
+}

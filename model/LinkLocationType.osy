@@ -1,0 +1,9 @@
+namespace Osysharp.Memory;
+
+public enum LinkLocationType {
+  Page,               // 0
+  Section,            // 1
+  Message,            // 2
+  Property,           // 3
+  Chunk,              // 4
+}
